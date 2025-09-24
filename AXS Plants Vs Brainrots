@@ -1,0 +1,236 @@
+-- AXS • PvB Toolkit (Stable Tester Build) + Follow toggle
+-- Auto Buy (Water/Frost/Banana/Blower) • Sell • Auto Equip Best • Auto Hit (Bat with optional follow)
+
+local loader = loadstring(game:HttpGet(
+    "https://raw.githubusercontent.com/SPDM-Team/Arceus-X-NEO-public/refs/heads/main/plugin-loader"
+))()
+
+loader:Load(function(lib)
+    ----------------------------------------------------------------
+    -- Services & Remotes (stable paths)
+    ----------------------------------------------------------------
+    local RS      = game:GetService("ReplicatedStorage")
+    local Players = game:GetService("Players")
+    local Player  = Players.LocalPlayer
+
+    -- BridgeNet2 (shop + equip-best payload)
+    local BridgeNet2      = RS:WaitForChild("BridgeNet2")
+    local DataRemoteEvent = BridgeNet2:WaitForChild("dataRemoteEvent")
+
+    -- Sell
+    local RemotesFolder = RS:WaitForChild("Remotes")
+    local ItemSell      = RemotesFolder:WaitForChild("ItemSell")
+
+    -- Combat (WeaponAttack)
+    local AttacksServer = RemotesFolder:WaitForChild("AttacksServer")
+    local WeaponAttack  = AttacksServer:WaitForChild("WeaponAttack")
+
+    ----------------------------------------------------------------
+    -- Helpers
+    ----------------------------------------------------------------
+    local function buyOnce(name)
+        pcall(function() DataRemoteEvent:FireServer(unpack({ { name, " " } })) end)
+    end
+
+    local function sellAllPlants()    pcall(function() ItemSell:FireServer(nil, true) end) end
+    local function sellAllBrainrots() pcall(function() ItemSell:FireServer()          end) end
+    local function sellOneHeld()      pcall(function() ItemSell:FireServer(true)      end) end
+
+    local function ensureBatEquipped()
+        local char = Player.Character
+        local hum  = char and char:FindFirstChildOfClass("Humanoid")
+        if not hum then return false end
+        if char:FindFirstChild("Bat") then return true end
+        local bp  = Player:FindFirstChild("Backpack")
+        local bat = bp and bp:FindFirstChild("Bat")
+        if bat then hum:EquipTool(bat); return true end
+        return false
+    end
+
+    local function getNearestBrainrot(maxRange)
+        maxRange = maxRange or math.huge
+        local char = Player.Character
+        local pp   = char and char.PrimaryPart
+        if not pp then return nil end
+
+        local cont = workspace:FindFirstChild("ScriptedMap")
+        cont = cont and cont:FindFirstChild("Brainrots")
+        if not cont then return nil end
+
+        local best, bestD = nil, maxRange
+        for _, m in ipairs(cont:GetChildren()) do
+            if m:IsA("Model") then
+                local rp = m:FindFirstChild("RootPart")
+                if rp then
+                    local d = (rp.Position - pp.Position).Magnitude
+                    if d < bestD then bestD, best = d, m end
+                end
+            end
+        end
+        return best
+    end
+
+    ----------------------------------------------------------------
+    -- UI
+    ----------------------------------------------------------------
+    lib:SetTitle("AXS • PvB Toolkit (Stable)")
+    local pageMain   = lib:AddPage("Main")
+    local pageSell   = lib:AddPage("Sell")
+    local pageCombat = lib:AddPage("Combat")
+
+    ----------------------------------------------------------------
+    -- MAIN: Auto Buy (Water / Frost / Banana / Frost Blower)
+    ----------------------------------------------------------------
+    local Auto = {
+        Water     = false,
+        Frost     = false,
+        Banana    = false,
+        Blower    = false,
+        Interval  = 1.0,
+        StepDelay = 0.10,
+        Burst     = 5
+    }
+
+    pageMain:AddCategoryTitle("Auto Buy")
+
+    pageMain:AddToggle("auto buy water can","Buys Water Bucket every cycle",false)
+        .OnToggle:Connect(function(v) Auto.Water = v end)
+    pageMain:AddButton("Buy Water once","One purchase","Buy")
+        .OnClick:Connect(function() buyOnce("Water Bucket") end)
+
+    pageMain:AddToggle("auto buy frost grenade","Buys Frost Grenade every cycle",false)
+        .OnToggle:Connect(function(v) Auto.Frost = v end)
+    pageMain:AddButton("Buy Frost once","One purchase","Buy")
+        .OnClick:Connect(function() buyOnce("Frost Grenade") end)
+
+    pageMain:AddToggle("auto buy banana gun","Buys Banana Gun every cycle",false)
+        .OnToggle:Connect(function(v) Auto.Banana = v end)
+    pageMain:AddButton("Buy Banana once","One purchase","Buy")
+        .OnClick:Connect(function() buyOnce("Banana Gun") end)
+
+    pageMain:AddToggle("auto buy frost blower","Buys Frost Blower every cycle",false)
+        .OnToggle:Connect(function(v) Auto.Blower = v end)
+    pageMain:AddButton("Buy Frost Blower once","One purchase","Buy")
+        .OnClick:Connect(function() buyOnce("Frost Blower") end)
+
+    pageMain:AddNumericUpDown("Burst per cycle","Times each cycle",Auto.Burst,1,20,1)
+        .NumberChanged:Connect(function(v) Auto.Burst = math.clamp(math.floor((tonumber(v) or Auto.Burst)+0.5),1,20) end)
+    pageMain:AddNumericUpDown("Cycle interval (s)","Seconds between cycles",Auto.Interval,0.1,5,0.1)
+        .NumberChanged:Connect(function(v) v=tonumber(v) or Auto.Interval; Auto.Interval = (v>=0.05) and v or 0.05 end)
+    pageMain:AddNumericUpDown("Step delay (s)","Delay between items",Auto.StepDelay,0,1,0.01)
+        .NumberChanged:Connect(function(v) v=tonumber(v) or Auto.StepDelay; Auto.StepDelay = (v>=0) and v or 0 end)
+
+    task.spawn(function()
+        while true do
+            if Auto.Water or Auto.Frost or Auto.Banana or Auto.Blower then
+                for i = 1, Auto.Burst do
+                    if Auto.Water  then pcall(buyOnce, "Water Bucket")  end
+                    task.wait(Auto.StepDelay)
+                    if Auto.Frost  then pcall(buyOnce, "Frost Grenade") end
+                    task.wait(Auto.StepDelay)
+                    if Auto.Banana then pcall(buyOnce, "Banana Gun")    end
+                    task.wait(Auto.StepDelay)
+                    if Auto.Blower then pcall(buyOnce, "Frost Blower")  end
+                    task.wait(Auto.StepDelay)
+                end
+            end
+            task.wait(Auto.Interval)
+        end
+    end)
+
+    ----------------------------------------------------------------
+    -- MAIN: Auto Equip Best (confirmed payload)
+    ----------------------------------------------------------------
+    pageMain:AddCategoryTitle("Cash / Equip Best")
+
+    local Equip = { Auto=false, Interval=2, Pairs=3 }
+
+    local function equipBestOnce(pairs)
+        pairs = math.max(1, math.floor(tonumber(pairs) or 3))
+        local t = {}
+        for i=1,pairs do
+            t[#t+1] = nil
+            t[#t+1] = "5"
+        end
+        pcall(function() DataRemoteEvent:FireServer(t) end)
+    end
+
+    pageMain:AddToggle("auto claim cash / equip best","Loops equip-best payload",false)
+        .OnToggle:Connect(function(v)
+            Equip.Auto = v
+            if v then
+                task.spawn(function()
+                    while Equip.Auto do
+                        equipBestOnce(Equip.Pairs)
+                        task.wait(Equip.Interval)
+                    end
+                end)
+            end
+        end)
+
+    pageMain:AddButton("equip best once","One tap","Equip")
+        .OnClick:Connect(function() equipBestOnce(Equip.Pairs) end)
+
+    pageMain:AddNumericUpDown("interval (s)","",Equip.Interval,1,10,1)
+        .NumberChanged:Connect(function(v) v=tonumber(v) or Equip.Interval; Equip.Interval = math.clamp(math.floor(v+0.5),1,10) end)
+    pageMain:AddNumericUpDown('pairs (nil,"5")',"",Equip.Pairs,1,6,1)
+        .NumberChanged:Connect(function(v) v=tonumber(v) or Equip.Pairs; Equip.Pairs = math.clamp(math.floor(v+0.5),1,6) end)
+
+    ----------------------------------------------------------------
+    -- SELL
+    ----------------------------------------------------------------
+    pageSell:AddCategoryTitle("Sell")
+    pageSell:AddButton("Sell ALL plants","Sells all plant items","Sell").OnClick:Connect(sellAllPlants)
+    pageSell:AddButton("Sell ALL brainrots","Sells all brainrots","Sell").OnClick:Connect(sellAllBrainrots)
+    pageSell:AddButton("Sell ONE (held)","Must be holding the item","Sell").OnClick:Connect(sellOneHeld)
+
+    ----------------------------------------------------------------
+    -- COMBAT: Auto Hit (Bat) — with Follow toggle
+    ----------------------------------------------------------------
+    pageCombat:AddCategoryTitle("Combat")
+
+    local combat = { enabled=false, range=55, follow=true }
+
+    -- Follow toggle (like before)
+    pageCombat:AddToggle("Follow target","Walk toward the nearest brainrot",true)
+        .OnToggle:Connect(function(v) combat.follow = v end)
+
+    local tHit = pageCombat:AddToggle("Auto Hit (Bat)","Hits nearest brainrot",false)
+    tHit.OnToggle:Connect(function(v)
+        combat.enabled = v
+        if v then
+            task.spawn(function()
+                while combat.enabled do
+                    local target = getNearestBrainrot(combat.range * 1.5)
+                    local char = Player.Character
+                    local pp   = char and char.PrimaryPart
+                    local hum  = char and char:FindFirstChildOfClass("Humanoid")
+
+                    if target and pp and hum then
+                        local root = target:FindFirstChild("RootPart")
+                        if root then
+                            local dist = (root.Position - pp.Position).Magnitude
+
+                            -- Only follow if toggle is ON
+                            if combat.follow and dist > 10 then
+                                hum:MoveTo(root.Position + (pp.CFrame.LookVector * 2))
+                            end
+
+                            -- Only swing when in range (works both with/without follow)
+                            if ensureBatEquipped() and dist <= combat.range then
+                                pcall(function()
+                                    -- exact style we used earlier:
+                                    WeaponAttack:FireServer(unpack({ { target.Name } }))
+                                end)
+                            end
+                        end
+                    end
+
+                    task.wait(0.05) -- snappy loop for smoother follow when enabled
+                end
+            end)
+        end
+    end)
+
+    lib:SetEnabled(true)
+end)
